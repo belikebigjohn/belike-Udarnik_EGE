@@ -180,6 +180,19 @@ class ServerTests(unittest.TestCase):
                 server.bot_identity(self.cfg)
         self.assertNotIn(token, str(raised.exception))
 
+    def test_bot_identity_distinguishes_tls_dns_timeouts_and_non_json(self):
+        certificate = ssl.SSLCertVerificationError(1, "certificate verify failed")
+        certificate.verify_message = "unable to get local issuer certificate"
+        cases = [(certificate, "Python CA certificates"), (socket.gaierror(-2, "Name not known"), "DNS lookup failed"), (TimeoutError(), "timed out"), (ConnectionRefusedError(), "connection refused")]
+        for reason, message in cases:
+            with self.subTest(message=message), patch("server.urllib.request.urlopen", side_effect=urllib.error.URLError(reason)):
+                with self.assertRaisesRegex(ValueError, message) as raised:
+                    server.bot_identity(self.cfg)
+                self.assertNotIn(self.cfg.values["BOT_TOKEN"], str(raised.exception))
+        with patch("server.urllib.request.urlopen", return_value=io.BytesIO(b"<html>Network filter</html>")):
+            with self.assertRaisesRegex(ValueError, "not JSON"):
+                server.bot_identity(self.cfg)
+
     def test_health_errors_distinguish_proxy_dns_tls_and_timeout(self):
         certificate = ssl.SSLCertVerificationError(1, "certificate verify failed")
         certificate.verify_message = "unable to get local issuer certificate"

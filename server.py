@@ -246,6 +246,25 @@ def local_url(cfg):
     return f"http://{host}:{cfg.port}"
 
 
+def telegram_connection_error(error):
+    """Classify transport failures without printing exceptions containing bot URLs."""
+    reason = error.reason if isinstance(error, urllib.error.URLError) else error
+    if isinstance(reason, ssl.SSLCertVerificationError):
+        detail = getattr(reason, "verify_message", None) or "untrusted certificate chain"
+        return f"Telegram TLS certificate verification failed: {detail}. Check Python CA certificates; keep TLS verification enabled."
+    if isinstance(reason, ssl.SSLError):
+        return "Telegram TLS handshake failed; check network/proxy reachability and Python SSL configuration"
+    if isinstance(reason, socket.gaierror):
+        return "Telegram DNS lookup failed: cannot resolve api.telegram.org on this machine"
+    if isinstance(reason, TimeoutError):
+        return "Telegram connection/response timed out; check access to api.telegram.org:443 and proxy/firewall settings"
+    if isinstance(reason, ConnectionRefusedError):
+        return "Telegram connection refused; check access to api.telegram.org:443 and proxy/firewall settings"
+    if isinstance(reason, OSError) and reason.errno:
+        return f"Telegram network failed with OS error {reason.errno}; check network and proxy/firewall settings"
+    return f"Telegram network failed ({type(reason).__name__}); test https://api.telegram.org/ with curl -v (no token)"
+
+
 def bot_identity(cfg):
     """Read getMe metadata without exposing a token-bearing URL in diagnostics."""
     token = cfg.values.get("BOT_TOKEN", "")
@@ -256,13 +275,16 @@ def bot_identity(cfg):
     request = urllib.request.Request(f"https://api.telegram.org/bot{token}/getMe", headers={"User-Agent": "Udarny-Efir-doctor"})
     try:
         with urllib.request.urlopen(request, timeout=12) as response:
-            data = json.loads(response.read(16384))
+            try:
+                data = json.loads(response.read(16384))
+            except (ValueError, UnicodeError):
+                raise ValueError("Telegram getMe response is not JSON; check whether a network proxy or filter is replacing the response") from None
     except urllib.error.HTTPError as exc:
         code = exc.code
         exc.close()
         raise ValueError(f"Telegram getMe returned HTTP {code}; check BOT_TOKEN in .env (do not share the token)") from None
-    except (OSError, ValueError):
-        raise ValueError("Cannot read Telegram getMe; check DNS, Python CA certificates and Telegram connectivity") from None
+    except OSError as exc:
+        raise ValueError(telegram_connection_error(exc)) from None
     result = data.get("result") if isinstance(data, dict) else None
     if not isinstance(result, dict) or result.get("is_bot") is not True or not isinstance(result.get("id"), int) or not isinstance(result.get("username"), str) or not re.fullmatch(r"[A-Za-z0-9_]+", result["username"]):
         raise ValueError("Telegram getMe did not return valid bot metadata")
