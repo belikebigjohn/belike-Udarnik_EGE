@@ -37,12 +37,25 @@ class ApiTests(unittest.TestCase):
         return status[0],handler.wfile.getvalue()
 
     def test_assets_auth_and_bad_payload(self):
-        for asset in ('/','/app.js','/studio.js','/style.css','/studio.css','/word.css','/exam.js','/exam.css'):
+        for asset in ('/','/app.js','/studio.js','/style.css','/studio.css','/word.css','/exam.js','/exam.css',
+                      '/favicon.ico','/apple-touch-icon.png','/icons/favicon.svg','/icons/favicon-32.png',
+                      '/icons/icon-192.png','/icons/icon-512.png','/site.webmanifest'):
             status,body=self.request(asset);self.assertEqual(status,200);self.assertTrue(body)
         self.assertEqual(self.request('/api/home',auth='')[0],400)
         self.assertEqual(self.request('/api/learning/start',[])[0],400)
         status,body=self.request('/api/home');self.assertEqual(status,200);self.assertIn('learning',json.loads(body))
         self.assertEqual(self.request('/data/questions.json')[0],404)
+
+    def test_public_health_requires_existing_readable_database(self):
+        self.assertEqual(self.request('/healthz',auth='')[0],503)
+        self.assertFalse(app.DB.exists())
+        with app.db():
+            pass
+        status,body=self.request('/healthz',auth='')
+        self.assertEqual(status,200)
+        self.assertEqual(json.loads(body),dict(service='udarnik-efir',status='ok',database='ok'))
+        for path in ('/.env','/server.py','/backups/progress.sqlite3','/icons/../../.env'):
+            self.assertEqual(self.request(path,auth='')[0],404)
 
     def test_concurrent_daily_and_answer_replay(self):
         with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:

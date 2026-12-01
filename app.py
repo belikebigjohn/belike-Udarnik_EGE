@@ -27,6 +27,7 @@ TOKEN = os.getenv("BOT_TOKEN", "")
 APP_URL = os.getenv("APP_URL", "")
 DEV = os.getenv("DEV_MODE", "0") == "1"
 PORT = int(os.getenv("PORT", "8080"))
+HOST = os.getenv("HOST", "0.0.0.0")
 REMINDER_HOUR_UTC = int(os.getenv("REMINDER_HOUR_UTC", "12"))
 VOWELS = "аеёиоуыэюя"
 DB_INIT_LOCK = threading.RLock()
@@ -402,15 +403,29 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond(400, {"error": str(exc)})
 
     def do_GET(self):
+        if urllib.parse.urlparse(self.path).path == "/healthz":
+            try:
+                conn = sqlite3.connect(DB.resolve().as_uri() + "?mode=ro", uri=True, timeout=2)
+                try:
+                    conn.execute("SELECT id FROM users LIMIT 1").fetchall()
+                finally:
+                    conn.close()
+                return self.respond(200, {"service": "udarnik-efir", "status": "ok", "database": "ok"})
+            except sqlite3.Error:
+                return self.respond(503, {"service": "udarnik-efir", "status": "error", "database": "unavailable"})
         if self.path.startswith("/api/"):
             return self.handle_api()
         path = urllib.parse.urlparse(self.path).path
-        if path not in ("/", "/style.css", "/word.css", "/app.js", "/studio.js", "/studio.css", "/exam.js", "/exam.css"):
+        if path not in ("/", "/style.css", "/word.css", "/app.js", "/studio.js", "/studio.css", "/exam.js", "/exam.css",
+                        "/site.webmanifest", "/favicon.ico", "/apple-touch-icon.png",
+                        "/icons/favicon.svg", "/icons/favicon.ico", "/icons/favicon-32.png", "/icons/apple-touch-icon.png", "/icons/icon-192.png", "/icons/icon-512.png"):
             return self.send_error(404)
-        file = ROOT / "web" / ("index.html" if path == "/" else path[1:])
+        name = {"/": "index.html", "/favicon.ico": "icons/favicon.ico", "/apple-touch-icon.png": "icons/apple-touch-icon.png"}.get(path, path[1:])
+        file = ROOT / "web" / name
         data = file.read_bytes()
         self.send_response(200)
-        self.send_header("Content-Type", {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "application/javascript; charset=utf-8"}[file.suffix])
+        self.send_header("Content-Type", {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "application/javascript; charset=utf-8",
+            ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon", ".webmanifest": "application/manifest+json; charset=utf-8"}[file.suffix])
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
@@ -420,12 +435,21 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    from server import instance_lock
     DB.parent.mkdir(parents=True, exist_ok=True)
-    with db():
-        pass
-    if TOKEN and APP_URL and not DEV:
-        threading.Thread(target=bot_loop, daemon=True).start()
-        threading.Thread(target=reminder_loop, daemon=True).start()
-    host = "127.0.0.1" if DEV else "0.0.0.0"
-    print(f"Ударный эфир: http://{host}:{PORT} ({len(WORDS)} entries)", flush=True)
-    ThreadingHTTPServer((host, PORT), Handler).serve_forever()
+    with instance_lock(DB):
+        with db():
+            pass
+        host = "127.0.0.1" if DEV else HOST
+        # Bind before starting polling: an occupied port must not create another bot.
+        http_server = ThreadingHTTPServer((host, PORT), Handler)
+        if TOKEN and APP_URL and not DEV:
+            threading.Thread(target=bot_loop, daemon=True).start()
+            threading.Thread(target=reminder_loop, daemon=True).start()
+        print(f"Ударный эфир: http://{host}:{PORT} ({len(WORDS)} entries)", flush=True)
+        try:
+            http_server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            http_server.server_close()

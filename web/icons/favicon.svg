@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>Ударный эфир</title>
+  <rect width="512" height="512" fill="#171b19"/>
+  <g fill="#f18470">
+    <rect x="126" y="244" width="38" height="88" rx="19"/>
+    <rect x="198" y="200" width="38" height="176" rx="19"/>
+    <rect x="270" y="164" width="38" height="248" rx="19"/>
+    <rect x="342" y="224" width="38" height="128" rx="19"/>
+  </g>
+  <path d="m280 124 30-42" fill="none" stroke="#f3f3e9" stroke-width="22" stroke-linecap="round"/>
+</svg>
