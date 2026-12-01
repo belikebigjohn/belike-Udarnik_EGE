@@ -66,6 +66,37 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(env["PORT"], "8766")
         self.assertEqual(env["LITERAL"], "$(echo)")
 
+    def test_explicit_ca_file_is_validated_and_applied_for_cli_and_daemon(self):
+        roots = ssl.create_default_context().get_ca_certs(binary_form=True)
+        if not roots:
+            self.skipTest("No platform root certificates available for a PEM fixture")
+        pem = self.root / "ca.pem"
+        pem.write_text(ssl.DER_cert_to_PEM_cert(roots[0]), encoding="ascii")
+        self.cfg.values["SSL_CERT_FILE"] = "ca.pem"
+        with patch.dict("os.environ"):
+            server.configure_tls(self.cfg)
+            self.assertEqual(server.os.environ["SSL_CERT_FILE"], str(pem.resolve()))
+            self.assertEqual(self.cfg.values["SSL_CERT_FILE"], str(pem.resolve()))
+            context = ssl.create_default_context()
+            self.assertTrue(context.check_hostname)
+            self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
+
+    def test_invalid_ca_file_does_not_replace_existing_environment(self):
+        pem = self.root / "broken.pem"
+        pem.write_text("not a PEM bundle", encoding="ascii")
+        self.cfg.values["SSL_CERT_FILE"] = "broken.pem"
+        with patch.dict("os.environ", {"SSL_CERT_FILE": "unchanged-existing-value"}):
+            with self.assertRaisesRegex(ValueError, "valid PEM"):
+                server.configure_tls(self.cfg)
+            self.assertEqual(server.os.environ["SSL_CERT_FILE"], "unchanged-existing-value")
+
+    def test_bad_ca_configuration_does_not_block_stop(self):
+        service = FakeService()
+        self.cfg.values["SSL_CERT_FILE"] = "missing.pem"
+        with patch("server.settings", return_value=self.cfg), patch("server.Service", return_value=service):
+            self.assertEqual(server.main(["stop"]), 0)
+        self.assertEqual(service.calls, ["stop"])
+
     def test_backup_copies_committed_wal_and_every_table(self):
         self.conn.execute("INSERT INTO learning_rewards VALUES(102, 90)")
         self.conn.commit()

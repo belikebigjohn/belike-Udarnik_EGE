@@ -109,6 +109,23 @@ def settings(env_file=None, root=ROOT):
     return Settings(root, env_file, {**read_env(env_file), **os.environ})
 
 
+def configure_tls(cfg):
+    """Use an explicitly selected, validated CA file for both CLI and daemon."""
+    if not cfg.values.get("SSL_CERT_FILE"):
+        return
+    path = cfg.path("SSL_CERT_FILE", "")
+    try:
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        context.load_verify_locations(cafile=str(path))
+        if not context.cert_store_stats()["x509_ca"]:
+            raise ValueError("SSL_CERT_FILE contains no CA certificates")
+    except (OSError, ssl.SSLError):
+        raise ValueError("SSL_CERT_FILE must point to a readable, valid PEM CA bundle; existing trust settings were not changed") from None
+    # Validate first. Neither system files nor Python's global CA bundle are edited.
+    cfg.values["SSL_CERT_FILE"] = str(path)
+    os.environ["SSL_CERT_FILE"] = str(path)
+
+
 @contextmanager
 def instance_lock(database):
     """The app and restore operation share a non-blocking OS lock, never a stale PID."""
@@ -497,6 +514,8 @@ def main(argv=None):
                 print("Created .env. Set BOT_TOKEN before installation.")
             return 0
         cfg = settings(args.env)
+        if args.command in ("run", "start", "restart", "update", "doctor"):
+            configure_tls(cfg)
         if args.command in ("backup", "save"):
             backup(cfg)
         elif args.command == "run":
