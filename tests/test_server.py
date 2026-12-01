@@ -37,7 +37,7 @@ class ServerTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
         self.cfg = server.Settings(self.root, self.root / ".env", {
-            "BOT_TOKEN": "test-secret-never-in-service-files",
+            "BOT_TOKEN": "1234:test-secret-never-in-service-files",
             "APP_URL": "https://test.example/", "PORT": "8766", "DEV_MODE": "0",
         })
         self.cfg.db.parent.mkdir()
@@ -164,6 +164,21 @@ class ServerTests(unittest.TestCase):
                 server.update(self.cfg, service)
         self.assertEqual(service.calls, [])
         self.assertFalse(self.cfg.backups.exists())
+
+    def test_bot_identity_only_returns_bot_id_and_username(self):
+        payload = {"ok": True, "result": {"id": 1234, "is_bot": True, "username": "vanyastestbot", "first_name": "Test"}}
+        with patch("server.urllib.request.urlopen", return_value=io.BytesIO(json.dumps(payload).encode())):
+            identity = server.bot_identity(self.cfg)
+        self.assertEqual(identity, {"id": 1234, "username": "vanyastestbot"})
+        self.assertNotIn(self.cfg.values["BOT_TOKEN"], json.dumps(identity))
+
+    def test_bot_identity_errors_do_not_expose_token_url(self):
+        token = self.cfg.values["BOT_TOKEN"]
+        error = urllib.error.HTTPError("https://api.telegram.org/bot" + token + "/getMe", 401, "Unauthorized", {}, None)
+        with patch("server.urllib.request.urlopen", side_effect=error):
+            with self.assertRaisesRegex(ValueError, "HTTP 401") as raised:
+                server.bot_identity(self.cfg)
+        self.assertNotIn(token, str(raised.exception))
 
     def test_health_errors_distinguish_proxy_dns_tls_and_timeout(self):
         certificate = ssl.SSLCertVerificationError(1, "certificate verify failed")

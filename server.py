@@ -246,6 +246,29 @@ def local_url(cfg):
     return f"http://{host}:{cfg.port}"
 
 
+def bot_identity(cfg):
+    """Read getMe metadata without exposing a token-bearing URL in diagnostics."""
+    token = cfg.values.get("BOT_TOKEN", "")
+    if not token:
+        raise ValueError("Set BOT_TOKEN in .env")
+    if not re.fullmatch(r"[0-9]+:[A-Za-z0-9_-]+", token):
+        raise ValueError("BOT_TOKEN has an invalid format; copy the token from BotFather without spaces")
+    request = urllib.request.Request(f"https://api.telegram.org/bot{token}/getMe", headers={"User-Agent": "Udarny-Efir-doctor"})
+    try:
+        with urllib.request.urlopen(request, timeout=12) as response:
+            data = json.loads(response.read(16384))
+    except urllib.error.HTTPError as exc:
+        code = exc.code
+        exc.close()
+        raise ValueError(f"Telegram getMe returned HTTP {code}; check BOT_TOKEN in .env (do not share the token)") from None
+    except (OSError, ValueError):
+        raise ValueError("Cannot read Telegram getMe; check DNS, Python CA certificates and Telegram connectivity") from None
+    result = data.get("result") if isinstance(data, dict) else None
+    if not isinstance(result, dict) or result.get("is_bot") is not True or not isinstance(result.get("id"), int) or not isinstance(result.get("username"), str) or not re.fullmatch(r"[A-Za-z0-9_]+", result["username"]):
+        raise ValueError("Telegram getMe did not return valid bot metadata")
+    return {"id": result["id"], "username": result["username"]}
+
+
 def call(args, check=True):
     result = subprocess.run(args, text=True, capture_output=True)
     if check and result.returncode:
@@ -434,7 +457,10 @@ def main(argv=None):
         sub.add_parser(name)
     sub.add_parser("restore").add_argument("file", type=Path)
     sub.add_parser("logs").add_argument("--follow", action="store_true")
-    sub.add_parser("doctor").add_argument("--public", action="store_true")
+    doctor = sub.add_parser("doctor")
+    checks = doctor.add_mutually_exclusive_group()
+    checks.add_argument("--public", action="store_true")
+    checks.add_argument("--bot", action="store_true", help="Show configured bot username and ID, never its token")
     args = parser.parse_args(argv)
     try:
         if args.command == "init":
@@ -455,10 +481,15 @@ def main(argv=None):
             run(cfg)
         elif args.command == "doctor":
             cfg.validate()
-            url = cfg.values["APP_URL"] if args.public else local_url(cfg)
-            if not health(url):
-                raise ValueError("Health response is not a healthy Udarny Efir database")
-            print(f"OK: {'public HTTPS (certificate verified)' if args.public else 'local HTTP'}, Udarny Efir, SQLite")
+            if args.bot:
+                identity = bot_identity(cfg)
+                print(f"Configured bot: @{identity['username']} (ID {identity['id']}). Open the Mini App from this exact bot.")
+                print("Token source: " + ("BOT_TOKEN environment override" if "BOT_TOKEN" in os.environ else str(cfg.env_file)))
+            else:
+                url = cfg.values["APP_URL"] if args.public else local_url(cfg)
+                if not health(url):
+                    raise ValueError("Health response is not a healthy Udarny Efir database")
+                print(f"OK: {'public HTTPS (certificate verified)' if args.public else 'local HTTP'}, Udarny Efir, SQLite")
         elif args.command == "logs":
             if platform.system() == "Linux":
                 command = ["journalctl", "-u", UNIT, "--no-pager", "-n", "100"] + (["-f"] if args.follow else [])
