@@ -12,6 +12,7 @@ function examTabs(){
 function renderExamHome(){
   const h=examHome;
   screen.innerHTML='<div class="eyebrow">ЕГЭ · русский язык · 2027</div><h1>Проверка перед эфиром.</h1><p class="lead">Экзаменационные форматы, спокойный темп и разбор каждого решения.</p>'+
+    (home?.learning?.exam?'<p class="footnote">'+escapeHtml(examText(home.learning.exam))+'</p>':'')+
     '<div class="stats"><div class="stat"><b>'+h.solved+'</b><span>разных заданий решено</span></div><div class="stat"><b>'+(h.accuracy===null?'—':h.accuracy+'%')+'</b><span>точность</span></div><div class="stat"><b>'+h.mistakes+'</b><span>ошибок</span></div></div>'+examTabs()+'<div id="examTabBody"></div>'+
     '<section class="program-section"><div class="eyebrow">Вернуться в эфир</div>'+
     h.active.map(s=>actionCard(s.label,'Продолжить с сохранённого места','data-exam-resume="'+s.id+'"','↺')).join('')+

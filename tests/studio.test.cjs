@@ -3,7 +3,8 @@ const fs=require('node:fs');
 const vm=require('node:vm');
 const path=require('node:path');
 const nodes=new Map();
-function node(key){if(!nodes.has(key))nodes.set(key,{innerHTML:'',textContent:'',value:'',dataset:{},classList:{add(){},remove(){},toggle(){}},insertAdjacentHTML(where,html){this.innerHTML+=html;},setAttribute(){},remove(){}});return nodes.get(key);}
+const transitions=new Set();let transitionCount=0;
+function node(key){if(!nodes.has(key))nodes.set(key,{innerHTML:'',textContent:'',value:'',dataset:{},attributes:{},classList:{add(){},remove(){},toggle(){}},insertAdjacentHTML(where,html){this.innerHTML+=html;},setAttribute(name,value){this.attributes[name]=value;},animate(){const animation={cancel(){transitions.delete(animation);}};transitions.add(animation);transitionCount++;return animation;},remove(){}});return nodes.get(key);}
 const timers=new Set();let nextTimer=1;
 const context={window:{},document:{querySelector:node,querySelectorAll:()=>[],documentElement:{dataset:{}},addEventListener(){},createElement:()=>node('toast'),body:{append(){}}},
  localStorage:{getItem:()=>null,setItem(){},removeItem(){}},location:{hostname:'localhost'},matchMedia:()=>({matches:false}),
@@ -15,15 +16,34 @@ vm.runInContext('home='+JSON.stringify({learning:d,stats:{learned:2},word_count:
 assert.match(node('#screen').innerHTML,/Твой голос/);
 assert.match(node('#screen').innerHTML,/Слово сегодняшнего эфира/);
 const studioHtml=node('#screen').innerHTML;
-assert.match(studioHtml,/ты ведущий в прямом эфире/);
-assert.ok(studioHtml.indexOf('верных заданий')<studioHtml.indexOf('Основные эфиры'));
-assert.ok(studioHtml.indexOf('Основные эфиры')<studioHtml.indexOf('Слово сегодняшнего эфира'));
+assert.match(studioHtml,/официальный словник ФИПИ/);
+assert.ok(studioHtml.indexOf('id="classicStart"')<studioHtml.indexOf('Практика речи'));
+assert.ok(studioHtml.indexOf('Практика речи')<studioHtml.indexOf('Практика в формате ЕГЭ'));
+assert.match(studioHtml,/aria-valuenow="3"/);
+assert.doesNotMatch(studioHtml,/Дата ЕГЭ|Целевая дата|undefined|NaN/);
 context.beginExam=payload=>JSON.parse(JSON.stringify(payload));
 for(const [id,numbers] of [['mainParonyms',[5]],['mainGrammar',[6,7,8]],['mainSpelling',[9,10,11,12,13,14,15]],['mainPunctuation',[16,17,18,19,20,21]]]){
  assert.match(studioHtml,new RegExp('id="'+id+'"'));
  assert.deepEqual(node('#'+id).onclick(),{mode:'numbers',numbers,count:5});
 }
 for(const name of ['channels','career','ege','settings','home']){context.nav(name);assert.ok(node('#screen').innerHTML.length>100);}
+node('#settingsButton').onclick();
+assert.equal(vm.runInContext('view',context),'settings');
+assert.equal(node('#settingsButton').attributes['aria-expanded'],'true');
+assert.match(node('#settingsButton').attributes['aria-label'],/Закрыть настройки/);
+const settingsHtml=node('#screen').innerHTML,settingsTransitionCount=transitionCount;
+context.nav('settings');
+assert.equal(transitionCount,settingsTransitionCount,'Selecting the current screen must not restart its animation');
+assert.equal(node('#screen').innerHTML,settingsHtml);
+node('#settingsButton').onclick();
+assert.equal(vm.runInContext('view',context),'home');
+assert.equal(node('#settingsButton').attributes['aria-expanded'],'false');
+for(let i=0;i<20;i++)node('#settingsButton').onclick();
+assert.equal(vm.runInContext('view',context),'home');
+assert.equal(transitions.size,1,'Rapid navigation must replace the current animation');
+context.matchMedia=()=>({matches:true});context.nav('settings');
+assert.equal(transitions.size,0,'Reduced motion must cancel the preceding transition');
+context.matchMedia=()=>({matches:false});context.nav('home');
 for(const c of d.categories){context.renderCategory(c.id);assert.match(node('#screen').innerHTML,/Учебный эфир/);assert.match(node('#screen').innerHTML,/Репетиция ЕГЭ/);}
 context.renderTeleIntro();assert.match(node('#screen').innerHTML,/12 секунд/);
 const questions=JSON.parse(fs.readFileSync(path.join(__dirname,'../data/questions.json'),'utf8').replace(/^\uFEFF/,''));

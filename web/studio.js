@@ -4,18 +4,34 @@ let submitting = false, timerOffset = 0, lastPayload = {}, selectedCommas = new 
 const modeNames = {practice:'Учебный эфир',ege:'Репетиция ЕГЭ',survival:'Без права на ошибку',
   teleprompter:'Телесуфлёр',review:'Режиссёрский повтор',emergency:'Экстренный выпуск',word:'Слово сегодняшнего эфира'};
 const baseNav = nav;
+let renderedNav=null, channelAnimation=null;
 function stopTimers(){clearInterval(ticking);clearTimeout(advancing);ticking=null;advancing=null;}
-function channelTransition(){screen.classList.remove('channel-enter');void screen.offsetWidth;screen.classList.add('channel-enter');}
-nav = function(name){
+function channelTransition(){
+  // A new transition replaces the previous one; repeated input never queues motion.
+  channelAnimation?.cancel();
+  channelAnimation=null;
+  if(!matchMedia('(prefers-reduced-motion: reduce)').matches&&screen.animate){
+    channelAnimation=screen.animate([{opacity:.7,transform:'translateY(3px)'},{opacity:1,transform:'none'}],{duration:160,easing:'ease-out'});
+  }
+  screen.focus?.({preventScroll:true});window.scrollTo?.({top:0,behavior:'instant'});
+}
+nav = function(name,{refresh=false}={}){
+  if(!refresh&&view===name&&renderedNav===name)return;
   stopTimers();
   view=name;
+  renderedNav=name;
+  const settingsButton=$('#settingsButton');
+  settingsButton.classList.toggle('is-open',name==='settings');
+  settingsButton.setAttribute('aria-label',name==='settings'?'Закрыть настройки и вернуться в студию':'Настройки');
+  settingsButton.setAttribute('aria-expanded',String(name==='settings'));
   tg?.BackButton?.[name==='home'?'hide':'show']();
   if(name==='channels'){renderChannels();}
   else if(name==='career'){renderCareer();}
   else baseNav(name);
-  document.querySelectorAll('.bottom-nav button').forEach(b=>b.classList.toggle('active',b.dataset.nav===name));
+  document.querySelectorAll('.bottom-nav button').forEach(b=>{b.classList.toggle('active',b.dataset.nav===name);if(b.dataset.nav===name)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});
   channelTransition();
 };
+$('#headerBack').onclick=()=>nav('home');
 tg?.BackButton?.onClick(()=>nav('home'));
 tg?.onEvent?.('themeChanged',applyTheme);
 function examText(exam){
@@ -24,30 +40,51 @@ function examText(exam){
   const prefix=exam.official?'ЕГЭ':'Целевая дата';
   return exam.days<0?prefix+': дата прошла':exam.days===0?prefix+': сегодня':prefix+': '+exam.days+' дн.';
 }
+function studioIcon(name){
+  const paths={mic:'<rect x="9" y="3" width="6" height="12" rx="3"/><path d="M6 10v2a6 6 0 0 0 12 0v-2M12 18v3M9 21h6"/>',
+    words:'<path d="M4 5h10M9 3v2c0 6-2 9-6 12M5 9c1 3 3 5 6 7m2 4 4-11 4 11m-6-4h4"/>',
+    speech:'<path d="M20 14a3 3 0 0 1-3 3H9l-5 4V6a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3v8ZM8 8h8M8 12h5"/>',
+    pen:'<path d="m14 5 5 5M4 20l5-1L21 7l-5-5L4 14v6ZM4 20h16"/>',
+    punctuation:'<path d="M6 4v7H3V4h3Zm0 7c0 3-1 5-3 6M16 4v7h-3V4h3Zm0 7c0 3-1 5-3 6"/>',
+    grid:'<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
+    repeat:'<path d="M4 9a8 8 0 1 1 0 6M4 3v6h6"/>',
+    paper:'<path d="M5 3h10l4 4v14H5V3Zm9 0v5h5M9 12h6M9 16h6"/>',
+    wave:'<path d="M3 9v6M7 5v14M12 2v20M17 6v12M21 9v6"/>',
+    bolt:'<path d="m13 2-9 12h7l-1 8 10-13h-7l1-7Z"/>'};
+  const aliases={'●':'mic','≡':'paper','▦':'grid','↺':'repeat','◉':'mic','🎙':'words','📺':'speech','А':'pen',',':'punctuation','!':'bolt','≋':'wave'};
+  return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(paths[aliases[name]||name]||paths.wave)+'</svg>';
+}
 function actionCard(title,desc,attrs,icon='↗'){
-  return '<button class="channel-card" '+attrs+'><span class="channel-icon" aria-hidden="true">'+icon+'</span><span><strong>'+escapeHtml(title)+'</strong><small>'+escapeHtml(desc)+'</small></span><span aria-hidden="true">→</span></button>';
+  return '<button class="channel-card" '+attrs+'><span class="channel-icon" aria-hidden="true">'+studioIcon(icon)+'</span><span><strong>'+escapeHtml(title)+'</strong><small>'+escapeHtml(desc)+'</small></span><span class="card-arrow" aria-hidden="true">↗</span></button>';
 }
 renderHome = function(){
   const d=home.learning;if(!d)return;
   const rankProgress=d.rank.next?100*(d.xp-d.rank.start)/(d.rank.next-d.rank.start):100;
-  screen.innerHTML='<div class="studio-kicker"><span class="onair">Твоя студия</span><span>'+d.streak+' дн. в эфире</span></div>'+
-    '<div class="hero"><div class="eyebrow">'+escapeHtml(d.rank.name)+' · '+d.xp+' XP</div><h1>Твой голос.<br>Точный эфир.</h1><p class="lead">Приготовься: ты ведущий в прямом эфире. Ставь ударения, выбирай точные слова и соблюдай нормы русского языка. Ты — лицо канала, и твоя грамотная речь задаёт тон всему эфиру.</p>'+waveform()+'</div>'+
-    '<div class="daily-panel"><div class="progress-top"><span>'+escapeHtml(examText(d.exam))+'</span><b>'+Math.min(d.today.unique_count,d.goal)+' / '+d.goal+'</b></div>'+
-    '<div class="progress-track"><i style="width:'+Math.min(100,100*d.today.unique_count/d.goal)+'%"></i></div><p class="footnote">'+(d.today.unique_count>=d.goal?'Дневная цель выполнена. Отличный эфир!':'Сегодня в программе: '+Math.max(0,d.goal-d.today.unique_count)+' новых вопросов до цели.')+'</p></div>'+
-    '<div class="stats"><div class="stat"><b>'+home.stats.learned+'</b><span>слов освоено</span></div><div class="stat"><b>'+d.due+'</b><span>пора повторить</span></div><div class="stat"><b>'+d.total.studied+'</b><span>верных заданий</span></div></div>'+
-    '<section class="program-section"><div class="eyebrow">Основные эфиры</div>'+
-    actionCard(round?'Продолжить выпуск':'Эфир: ударения','10 слов · без спешки','id="classicStart"','●')+
-    actionCard('Эфир: паронимы','Выбирай точное слово · задание 5','id="mainParonyms"','≡')+
-    actionCard('Эфир: грамматические нормы','Исправляй речевые ошибки · задания 6–8','id="mainGrammar"','≡')+
-    actionCard('Эфир: орфография','Пиши без ошибок · задания 9–15','id="mainSpelling"','≡')+
-    actionCard('Эфир: пунктуация','Расставляй знаки · задания 16–21','id="mainPunctuation"','≡')+'</section>'+
-    '<section class="program-section"><div class="eyebrow">Ещё в программе</div>'+
-    actionCard('Тренировка ЕГЭ','Все пять направлений · задания 4–21','id="classicEge"','≡')+
-    actionCard('Все рубрики','Паронимы, речь, орфография, пунктуация','id="allChannels"','▦')+'</section>'+
-    '<section class="program-section"><div class="eyebrow">Слово сегодняшнего эфира</div>'+
-    actionCard(d.archive.some(x=>x.day===new Date().toISOString().slice(0,10))?'Слово дня уже в эфире':'Одно слово на сегодня','Верное ударение и маленький шаг к привычке','data-mode="word"','◉')+'</section>'+
-    (d.active.length?'<section class="program-section"><div class="eyebrow">Продолжить эфир</div>'+d.active.map(s=>actionCard(modeNames[s.mode]||s.mode,'Прогресс сохранён','data-resume="'+escapeHtml(s.id)+'"','↺')).join('')+'</section>':'')+
-    '<div class="career-strip"><span>'+escapeHtml(d.rank.name)+'</span><span>'+d.xp+(d.rank.next?' / '+d.rank.next:'')+' XP</span></div><div class="progress-track"><i style="width:'+rankProgress+'%"></i></div>';
+  const goal=Math.max(1,d.goal);
+  const completed=Math.min(d.today.unique_count,goal);
+  const wordDone=d.archive.some(x=>x.day===new Date().toISOString().slice(0,10));
+  screen.innerHTML='<div class="studio-dashboard">'+
+    '<div class="dashboard-heading"><div><div class="eyebrow">Твоя студия</div><h1>Твой голос. Точный эфир.</h1></div><span class="studio-frequency" aria-hidden="true">РУ / 01</span></div>'+
+    '<div class="studio-workspace"><div class="studio-main">'+
+    '<section class="broadcast-feature" aria-labelledby="broadcastTitle"><div class="feature-top"><span class="onair">Сегодня в эфире</span><span class="feature-format">10 слов · без спешки</span></div>'+
+    '<h2 id="broadcastTitle">Слово за тобой.</h2><p class="lead">Поставь ударение и выпусти слово в эфир.<br class="desktop-break"> Ошибки вернутся на повторение.</p>'+
+    '<div class="feature-bottom"><button class="primary" id="classicStart">'+(round?'Продолжить выпуск':'Начать выпуск')+' <span aria-hidden="true">↗</span></button>'+waveform()+'</div>'+
+    '<div class="feature-source">Ударения · официальный словник ФИПИ</div></section>'+
+    '<section class="practice-section" aria-labelledby="practiceTitle"><div class="section-heading"><h2 id="practiceTitle">Практика речи</h2><button class="text-action" id="allChannels">Все рубрики <span aria-hidden="true">↗</span></button></div><div class="practice-grid">'+
+    actionCard('Паронимы','Выбирай точное слово','id="mainParonyms"','words')+
+    actionCard('Нормы речи','Замечай и исправляй ошибки','id="mainGrammar"','speech')+
+    actionCard('Орфография','Пиши без сомнений','id="mainSpelling"','pen')+
+    actionCard('Пунктуация','Расставляй знаки','id="mainPunctuation"','punctuation')+'</div></section>'+
+    (d.active.length?'<section class="resume-section"><div class="section-heading"><h2>Продолжить эфир</h2></div>'+d.active.map(s=>actionCard(modeNames[s.mode]||s.mode,'Прогресс сохранён','data-resume="'+escapeHtml(s.id)+'"','repeat')).join('')+'</section>':'')+
+    '<section class="exam-promo"><span class="channel-icon">'+studioIcon('paper')+'</span><div><h2>Практика в формате ЕГЭ</h2><p>Знакомые темы. Экзаменационные формулировки.</p></div><button class="text-action" id="classicEge">Открыть <span aria-hidden="true">↗</span></button></section></div>'+
+    '<aside class="studio-sidebar" aria-label="Личный прогресс"><section class="daily-console"><div class="section-heading"><h2>Твой ритм</h2><span class="streak-label">'+d.streak+' дн. в эфире</span></div>'+
+    '<div class="goal-count"><strong>'+completed+'<span> / '+goal+'</span></strong><span>вопросов сегодня</span></div>'+
+    '<div class="progress-track" role="progressbar" aria-label="Дневная цель" aria-valuemin="0" aria-valuemax="'+goal+'" aria-valuenow="'+completed+'"><i style="width:'+100*completed/goal+'%"></i></div>'+
+    '<p class="footnote">'+(completed>=goal?'Дневная цель выполнена. Отличный эфир!':'Ещё '+(goal-completed)+' новых вопросов до дневной цели.')+'</p>'+
+    '<div class="console-stats"><div><strong>'+home.stats.learned+'</strong><span>слов освоено</span></div><div><strong>'+d.total.studied+'</strong><span>заданий изучено</span></div></div>'+
+    '<button class="review-action" data-mode="review"><span>'+studioIcon('repeat')+'Пора повторить</span><strong>'+d.due+' <span aria-hidden="true">→</span></strong></button></section>'+
+    '<section class="daily-word"><div class="eyebrow">Слово сегодняшнего эфира</div><h2>'+(wordDone?'Уже в эфире.':'Одно слово. Каждый день.')+'</h2><p>Маленький выпуск для большой привычки.</p><button class="text-action" data-mode="word">'+(wordDone?'Открыть слово':'К слову дня')+' <span aria-hidden="true">↗</span></button></section>'+
+    '<section class="rank-console"><div class="rank-symbol" aria-hidden="true">✦</div><div class="career-strip"><strong>'+escapeHtml(d.rank.name)+'</strong><span>'+d.xp+(d.rank.next?' / '+d.rank.next:'')+' XP</span></div><div class="progress-track"><i style="width:'+rankProgress+'%"></i></div><p class="footnote">'+(d.rank.next?'Каждый выпуск — опыт в эфире.':'Высшая ступень карьеры в эфире.')+'</p></section></aside></div></div>';
   $('#classicStart').onclick=()=>{view='classic';round?(result?renderResult():renderCard()):startRound();tg?.BackButton?.show();};
   // Select from the live exam bank on each start, so imported exercises become
   // available in the pinned broadcasts without maintaining a second ID list.
