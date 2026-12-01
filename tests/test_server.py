@@ -4,9 +4,12 @@ import json
 from pathlib import Path
 import plistlib
 import sqlite3
+import socket
+import ssl
 import tempfile
 from types import SimpleNamespace
 import unittest
+import urllib.error
 from unittest.mock import patch
 
 import server
@@ -161,6 +164,31 @@ class ServerTests(unittest.TestCase):
                 server.update(self.cfg, service)
         self.assertEqual(service.calls, [])
         self.assertFalse(self.cfg.backups.exists())
+
+    def test_health_errors_distinguish_proxy_dns_tls_and_timeout(self):
+        certificate = ssl.SSLCertVerificationError(1, "certificate verify failed")
+        certificate.verify_message = "unable to get local issuer certificate"
+        failures = [
+            (urllib.error.HTTPError("https://test.example/healthz", 502, "Bad Gateway", {}, None), "HTTP 502"),
+            (urllib.error.URLError(socket.gaierror(-2, "Name not known")), "DNS lookup failed"),
+            (urllib.error.URLError(certificate), "Python CA certificates"),
+            (urllib.error.URLError(ConnectionRefusedError()), "Connection refused"),
+            (urllib.error.URLError(TimeoutError()), "Connection timed out"),
+            (TimeoutError(), "Response timed out"),
+        ]
+        for error, message in failures:
+            with self.subTest(message=message), patch("server.urllib.request.urlopen", side_effect=error):
+                with self.assertRaisesRegex(ValueError, message):
+                    server.health("https://test.example/")
+
+    def test_public_health_rejects_redirect_to_plain_http(self):
+        class Redirect(io.BytesIO):
+            def geturl(self):
+                return "http://test.example/healthz"
+        response = Redirect(b'{"service":"udarnik-efir","status":"ok","database":"ok"}')
+        with patch("server.urllib.request.urlopen", return_value=response):
+            with self.assertRaisesRegex(ValueError, "plain HTTP"):
+                server.health("https://test.example/")
 
     def test_failed_pull_leaves_backup_and_never_claims_restart(self):
         service = FakeService()

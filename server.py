@@ -14,13 +14,16 @@ import plistlib
 import re
 import runpy
 import shlex
+import socket
 import sqlite3
+import ssl
 import subprocess
 import sys
 import threading
 import time
 import urllib.request
 import urllib.parse
+import urllib.error
 import uuid
 
 ROOT = Path(__file__).resolve().parent
@@ -206,8 +209,35 @@ def backup(cfg, reason="manual"):
 
 def health(url):
     request = urllib.request.Request(url.rstrip("/") + "/healthz", headers={"User-Agent": "Udarny-Efir-doctor"})
-    with urllib.request.urlopen(request, timeout=8) as response:
-        body = json.loads(response.read(4096))
+    try:
+        with urllib.request.urlopen(request, timeout=8) as response:
+            final_url = response.geturl() if hasattr(response, "geturl") else url
+            if urllib.parse.urlsplit(url).scheme == "https" and urllib.parse.urlsplit(final_url).scheme != "https":
+                raise ValueError("HTTPS redirected to plain HTTP; fix the router/proxy HTTPS configuration")
+            try:
+                body = json.loads(response.read(4096))
+            except (ValueError, UnicodeError):
+                raise ValueError("HTTP response is not health JSON; the domain may lead to a router login/error page") from None
+    except urllib.error.HTTPError as exc:
+        hint = " Check the KeenDNS internal HTTP port, server LAN IP and firewall." if exc.code in (502, 503, 504) else " Check the domain routing and /healthz endpoint."
+        code = exc.code
+        exc.close()
+        raise ValueError(f"HTTP {code} from server/proxy.{hint}") from None
+    except urllib.error.URLError as exc:
+        reason = exc.reason
+        if isinstance(reason, ssl.SSLCertVerificationError):
+            raise ValueError("TLS certificate verification failed: " + reason.verify_message + ". Check the domain certificate and Python CA certificates; do not disable TLS verification.") from None
+        if isinstance(reason, ssl.SSLError):
+            raise ValueError("TLS handshake failed; check the public HTTPS port and certificate configuration") from None
+        if isinstance(reason, socket.gaierror):
+            raise ValueError("DNS lookup failed; check APP_URL, the KeenDNS name and DNS on this machine") from None
+        if isinstance(reason, ConnectionRefusedError):
+            raise ValueError("Connection refused; check the destination port and whether the HTTP/HTTPS listener is running") from None
+        if isinstance(reason, TimeoutError):
+            raise ValueError("Connection timed out; check router forwarding, firewall and server reachability") from None
+        raise ValueError(f"Network connection failed ({type(reason).__name__}); run curl -v against APP_URL/healthz for details") from None
+    except TimeoutError:
+        raise ValueError("Response timed out; check router forwarding, firewall and server reachability") from None
     return isinstance(body, dict) and body.get("service") == "udarnik-efir" and body.get("status") == "ok" and body.get("database") == "ok"
 
 
